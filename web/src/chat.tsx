@@ -225,6 +225,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const paramNames = useRef<Record<string, string> | null | undefined>(undefined);
   // The reasoning_effort levels the model's template takes, from the same place.
   const effortLevels = useRef<string[] | null | undefined>(undefined);
+  const noChatTemplate = useRef(false);
   const [streaming, setStreaming] = useState(false);
   // Off by default. Offering the sandbox changes what an answer costs and how
   // long it takes, which is not something to switch on for somebody without
@@ -292,9 +293,15 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   ) => {
     try {
       let title = '';
+      // A model that cannot stop thinking is asked to think as little as it
+      // can, and given room for that before the title.
+      const alwaysThinks = noChatTemplate.current;
+      const lightest = effortLevels.current?.[0];
       for await (const delta of chatStream({
         model: activeModel,
         paramNames: paramNames.current,
+        effortLevels: effortLevels.current,
+        noChatTemplate: alwaysThinks,
         messages: [{
           role: 'user',
           content:
@@ -304,9 +311,10 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         }],
         params: {
           ...DEFAULT_PARAMS,
-          max_tokens: 64,
+          max_tokens: alwaysThinks ? 1024 : 64,
           temperature: 0.3,
           thinking: false,
+          ...(alwaysThinks && lightest ? { reasoning_effort: lightest } : {}),
           // Thinking would spend the whole budget before reaching the title.
           reasoning_budget_tokens: 0,
         },
@@ -380,6 +388,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         params,
         paramNames: paramNames.current,
         effortLevels: effortLevels.current,
+        noChatTemplate: noChatTemplate.current,
         signal: stream.signal,
         // Search only when the service answered. A tool that is offered and
         // then always fails is worse than one never mentioned -- the model
@@ -692,6 +701,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     // takes can change while the model stays the same, when its entry does.
     paramNames.current = info.capabilities?.params;
     effortLevels.current = info.capabilities?.reasoning_effort?.levels;
+    noChatTemplate.current = info.capabilities?.no_chat_template ?? false;
     if (!force && seededFor.current === info.id) return;
     seededFor.current = info.id;
     setParams((current) => ({

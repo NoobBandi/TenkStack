@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -67,7 +68,7 @@ func (s *Server) readModels(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	declared := s.Models.DeclaredVision()
+	declared := s.Models.Declared()
 	chatParams := s.Models.ChatParams()
 	sampling, samplingFrom := s.Models.SamplingDefaults()
 	efforts := s.Models.ReasoningEfforts()
@@ -112,11 +113,29 @@ func (s *Server) readModels(w http.ResponseWriter, r *http.Request) {
 		if sl, ok := slots[id]; ok && sl != nil {
 			row["slots"] = sl
 		}
-		caps := api.Capabilities{Source: "config", Vision: declared[id], Params: chatParams[id], ReasoningEffort: efforts[id]}
+		d := declared[id]
+		caps := api.Capabilities{Source: "config", Vision: d.Vision, Audio: d.Audio, Params: chatParams[id],
+			ReasoningEffort: efforts[id], NoChatTemplate: d.NoChatTemplate}
 		// A server engine has no /props to ask. Tool calling is a launch
 		// flag its record's recommended flags write, so the record says.
 		if p := providers.Get(providerOf[id]); p != nil && p.Tools {
 			caps.Tools = true
+		}
+		// What the entry states about itself wins over what its engine's
+		// record assumes.
+		if d.Tools != nil {
+			caps.Tools = *d.Tools
+		}
+		if d.Effort != nil {
+			caps.ReasoningEffort = d.Effort
+		}
+		if d.Params != nil {
+			caps.Params = map[string]string{}
+			for _, name := range d.Params {
+				if slices.Contains(providers.SamplingControls, name) {
+					caps.Params[name] = name
+				}
+			}
 		}
 		if live != nil {
 			caps.Source = "live"

@@ -122,6 +122,22 @@ fall back to what the config declares, and the response says which of the two
 it is. A vLLM or SGLang model has no `/props`; what it takes is read from the
 folder's own `config.json`.
 
+An entry neither can describe, such as one started through a script of its
+own, states what it takes under llama-swap's own `metadata` key. A stated value
+wins over the guess from the command line, and a live `/props` still wins over
+both:
+
+```yaml
+    metadata:
+      capabilities:
+        vision: true                 # the chat accepts images for it
+        tools: true                  # the Agent switch is offered
+        reasoning_effort: {levels: [low, high, max], default: high}
+        params: [temperature, top_p, top_k, min_p, seed]   # sampling controls it takes
+        chat_template: false         # no Jinja template: reasoning_effort is sent as a request
+                                     # field, never chat_template_kwargs, which such an engine refuses
+```
+
 ## A sandboxed frame has no origin
 
 The frames that run code carry `sandbox="allow-scripts"` and deliberately not

@@ -148,6 +148,10 @@ type Capabilities struct {
 	// ReasoningEffort is the reasoning_effort the model's chat template
 	// takes, nil when it takes none.
 	ReasoningEffort *ReasoningEffort `json:"reasoning_effort"`
+	// NoChatTemplate is a model whose engine has no Jinja chat template and
+	// refuses chat_template_kwargs: thinking cannot be switched off, and
+	// reasoning_effort goes in the request itself.
+	NoChatTemplate bool `json:"no_chat_template"`
 }
 
 // ReasoningEffort is how hard a model may be asked to think, as its chat

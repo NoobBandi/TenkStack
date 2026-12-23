@@ -99,6 +99,10 @@ export interface ModelCapabilities {
   /** The reasoning_effort the model's chat template takes, by the template's
    *  own level names; absent when it takes none. */
   reasoning_effort?: { levels: string[]; default: string } | null;
+  /** No Jinja chat template (a Mistral tokenizer): chat_template_kwargs are
+   *  refused, thinking cannot be switched off, and reasoning_effort is a
+   *  request field. */
+  no_chat_template?: boolean;
 }
 
 export interface ComfyDevice {
@@ -1346,6 +1350,8 @@ export interface ChatOptions {
   /** The reasoning_effort levels the model's template takes; none means the
    *  field is not sent at all. */
   effortLevels?: string[] | null;
+  /** The model's `capabilities.no_chat_template`. */
+  noChatTemplate?: boolean;
 }
 
 /** The panel's sampling controls, by llama-server's names. */
@@ -1470,12 +1476,20 @@ export async function* chatStream(options: ChatOptions): AsyncGenerator<ChatDelt
       model: options.model,
       ...samplingFor(options.params, options.paramNames),
       max_tokens: options.params.max_tokens,
-      chat_template_kwargs: {
-        enable_thinking: options.params.thinking,
-        ...(options.params.thinking && options.effortLevels?.includes(options.params.reasoning_effort)
+      // An engine without a Jinja template refuses chat_template_kwargs
+      // outright, and always thinks; only how hard is the caller's to say.
+      ...(options.noChatTemplate
+        ? (options.effortLevels?.includes(options.params.reasoning_effort)
           ? { reasoning_effort: options.params.reasoning_effort }
-          : {}),
-      },
+          : {})
+        : {
+          chat_template_kwargs: {
+            enable_thinking: options.params.thinking,
+            ...(options.params.thinking && options.effortLevels?.includes(options.params.reasoning_effort)
+              ? { reasoning_effort: options.params.reasoning_effort }
+              : {}),
+          },
+        }),
       // A message with images has to use the content-parts form; plain text
       // stays a plain string, because some servers reject the array form when
       // no mmproj is loaded.

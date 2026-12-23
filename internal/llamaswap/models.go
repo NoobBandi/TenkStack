@@ -508,26 +508,98 @@ var (
 	mmprojFiles = regexp.MustCompile(`--mmproj\s+(\S+\.gguf)`)
 )
 
-// DeclaredVision says whether each command line asks for an mmproj: a
-// declaration, which a running model's /props overrides.
-func (m *Models) DeclaredVision() map[string]bool {
-	out := map[string]bool{}
+// Declaration is what an entry says it can do before anything runs: read
+// from its command line, the weights it names, and the capabilities its
+// llama-swap metadata states. A running model's /props overrides it.
+type Declaration struct {
+	Vision bool
+	Audio  bool
+	// Tools is nil when the entry does not say, and the engine's record
+	// decides.
+	Tools  *bool
+	Effort *api.ReasoningEffort
+	// Params is the sampling controls the entry takes, under their own
+	// names; nil when it does not say.
+	Params []string
+	// NoChatTemplate is an engine without a Jinja chat template, such as one
+	// that renders with a Mistral tokenizer: it refuses chat_template_kwargs
+	// (vLLM's Mistral path does the same), so thinking cannot be switched off
+	// and reasoning_effort is a request field.
+	NoChatTemplate bool
+}
+
+// Declared is each entry's declaration. Vision comes from an mmproj on the
+// command line or a multimodal architecture in a weights directory it names.
+// An entry those cannot describe, such as one started through a script of
+// its own, states its capabilities under llama-swap's metadata:
+//
+//	metadata:
+//	  capabilities:
+//	    vision: true
+//	    tools: true
+//	    reasoning_effort: {levels: [low, high, max], default: high}
+//	    params: [temperature, top_p, top_k, min_p, seed]
+//	    chat_template: false
+//
+// A stated value wins over what the command line suggests.
+func (m *Models) Declared() map[string]Declaration {
+	out := map[string]Declaration{}
 	entries, _, err := m.entries()
 	if err != nil {
-		log.Printf("could not read the config while checking for mmproj: %v", err)
+		log.Printf("could not read the config while reading capabilities: %v", err)
 		return out
 	}
 	for _, e := range entries {
-		out[e.id] = mmprojFlag.MatchString(e.cmd)
+		d := Declaration{Vision: mmprojFlag.MatchString(e.cmd)}
 		// A vLLM entry names a directory; whether it sees images is in
 		// the architecture its config.json declares.
 		for _, dir := range dirsInCmd(e.cmd) {
 			if p := m.resolve(dir); p != "" && seesImages(architectureOf(p)) {
-				out[e.id] = true
+				d.Vision = true
 			}
 		}
+		if e.spec != nil {
+			if meta := e.spec.Map("metadata"); meta != nil {
+				stated(meta.Map("capabilities"), &d)
+			}
+		}
+		out[e.id] = d
 	}
 	return out
+}
+
+// stated applies the capabilities an entry's metadata names.
+func stated(c *Mapping, d *Declaration) {
+	if c == nil {
+		return
+	}
+	flag := func(key string) (bool, bool) {
+		v, err := strconv.ParseBool(Scalar(c.Get(key)))
+		return v, err == nil
+	}
+	if v, ok := flag("vision"); ok {
+		d.Vision = v
+	}
+	if v, ok := flag("audio"); ok {
+		d.Audio = v
+	}
+	if v, ok := flag("tools"); ok {
+		d.Tools = &v
+	}
+	if v, ok := flag("chat_template"); ok {
+		d.NoChatTemplate = !v
+	}
+	if r := c.Map("reasoning_effort"); r != nil {
+		if levels := Strings(r.Get("levels")); len(levels) > 0 {
+			d.Effort = &api.ReasoningEffort{Levels: levels, Default: Scalar(r.Get("default"))}
+		}
+	}
+	if c.Has("params") {
+		d.Params = Strings(c.Get("params"))
+		if d.Params == nil {
+			d.Params = []string{}
+		}
+	}
 }
 
 // ProviderKeys is which provider each entry starts through.

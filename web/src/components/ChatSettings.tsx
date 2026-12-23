@@ -90,6 +90,7 @@ export default function ChatSettings({ params, onChange, model, onReset, context
     ...(model?.sampling ?? {}),
   };
   const effort = model?.capabilities?.reasoning_effort;
+  const alwaysThinks = model?.capabilities?.no_chat_template ?? false;
   const ctxPercent = ctxLimit ? Math.min(100, (contextUsed / ctxLimit) * 100) : 0;
   // Which controls the model's engine takes. A control it lacks is hidden and
   // not sent; an older server that does not say shows everything, as before.
@@ -148,17 +149,21 @@ export default function ChatSettings({ params, onChange, model, onReset, context
         <Text style={{ fontSize: 10, opacity: 0.35, letterSpacing: 1 }}>思考</Text>
       </Divider>
 
-      <Row label="ENABLE THINKING" hint="模板層：是否開啟 <think> 區塊">
-        <Space>
-          <Switch size="small" checked={params.thinking}
-                  onChange={(v) => set('thinking', v)} />
-          <Text style={{ fontSize: 11, opacity: 0.5 }}>
-            {params.thinking ? '開啟' : '關閉'}
-          </Text>
-        </Space>
-      </Row>
+      {/* A model without a chat template always thinks; a switch that does
+          nothing there would be a lie. */}
+      {!alwaysThinks && (
+        <Row label="ENABLE THINKING" hint="模板層：是否開啟 <think> 區塊">
+          <Space>
+            <Switch size="small" checked={params.thinking}
+                    onChange={(v) => set('thinking', v)} />
+            <Text style={{ fontSize: 11, opacity: 0.5 }}>
+              {params.thinking ? '開啟' : '關閉'}
+            </Text>
+          </Space>
+        </Row>
+      )}
 
-      {params.thinking && effort && effort.levels.length > 1 && (
+      {(params.thinking || alwaysThinks) && effort && effort.levels.length > 1 && (
         <Row
           label="REASONING EFFORT"
           hint={`模板層：要模型想多深。越深越常反覆檢查，也越容易在思考裡繞圈；一般問題用中等就夠${effort.default ? `。模型預設是 ${effort.default}` : ''}`}

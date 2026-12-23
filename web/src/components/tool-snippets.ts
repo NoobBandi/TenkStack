@@ -26,6 +26,9 @@ export function snippetsFor({ base, origin, model, apiKey }: Target, os: Os): Sn
   const modelId = model?.id ?? '<model-id>';
   const modelName = model?.name || modelId;
   const vision = model?.capabilities?.vision ?? false;
+  // Such an engine refuses chat_template_kwargs and cannot stop thinking, so
+  // the examples leave the switch out rather than hand over a 400.
+  const templated = !(model?.capabilities?.no_chat_template ?? false);
   // Per slot, not the configured --ctx-size: a request fills one slot, and that
   // slot's share is the wall it actually runs into.
   const ctx = model?.slots?.[0]?.n_ctx ?? model?.ctx_size ?? 32768;
@@ -334,7 +337,9 @@ auto_compact_threshold_percent = 75`,
       label: 'curl',
       blurb: '送一個請求試試看',
       group: 'raw',
-      caption: 'chat_template_kwargs 關掉思考模式——留著的話回覆會先產一段 <think>。',
+      caption: templated
+        ? 'chat_template_kwargs 關掉思考模式——留著的話回覆會先產一段 <think>。'
+        : '這個模型一定會先思考，思考內容在回覆的 reasoning_content 欄位。',
       steps: [
         {
           title: '建立金鑰檔',
@@ -349,8 +354,8 @@ auto_compact_threshold_percent = 75`,
 $body = @{
   model = "${modelId}"
   messages = @(@{ role = "user"; content = "你好" })
-  max_tokens = ${output}
-  chat_template_kwargs = @{ enable_thinking = $false }
+  max_tokens = ${output}${templated ? `
+  chat_template_kwargs = @{ enable_thinking = $false }` : ''}
 } | ConvertTo-Json -Depth 5
 
 Invoke-RestMethod -Uri "${base}/chat/completions" -Method Post \`
@@ -362,8 +367,8 @@ Invoke-RestMethod -Uri "${base}/chat/completions" -Method Post \`
   -d '{
     "model": "${modelId}",
     "messages": [{"role": "user", "content": "你好"}],
-    "max_tokens": ${output},
-    "chat_template_kwargs": {"enable_thinking": false}
+    "max_tokens": ${output}${templated ? `,
+    "chat_template_kwargs": {"enable_thinking": false}` : ''}
   }'`,
         },
       ],
@@ -394,8 +399,8 @@ client = OpenAI(
 resp = client.chat.completions.create(
     model="${modelId}",
     messages=[{"role": "user", "content": "你好"}],
-    max_tokens=${output},
-    extra_body={"chat_template_kwargs": {"enable_thinking": False}},
+    max_tokens=${output},${templated ? `
+    extra_body={"chat_template_kwargs": {"enable_thinking": False}},` : ''}
 )
 print(resp.choices[0].message.content)`,
         },

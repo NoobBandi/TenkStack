@@ -83,3 +83,45 @@ func TestFilesInCmd(t *testing.T) {
 		t.Errorf("role = %v", r)
 	}
 }
+
+func TestDeclaredReadsStatedCapabilities(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	os.WriteFile(path, []byte(`models:
+  scripted:
+    cmd: /opt/engine/serve.sh ${PORT}
+    metadata:
+      capabilities:
+        vision: true
+        tools: false
+        reasoning_effort: {levels: [low, high, max], default: high}
+        params: [temperature, top_p]
+        chat_template: false
+  projector:
+    cmd: llama-server --model a.gguf --mmproj mm.gguf
+  plain:
+    cmd: /opt/engine/serve.sh ${PORT}
+    metadata:
+      owner: someone
+`), 0o644)
+	s := NewStore(path)
+	s.SkipVerdict = true
+	d := (&Models{Store: s, Dir: dir}).Declared()
+
+	got := d["scripted"]
+	if !got.Vision || got.Tools == nil || *got.Tools || got.Audio || !got.NoChatTemplate {
+		t.Errorf("scripted flags = %+v", got)
+	}
+	if got.Effort == nil || strings.Join(got.Effort.Levels, ",") != "low,high,max" || got.Effort.Default != "high" {
+		t.Errorf("scripted effort = %+v", got.Effort)
+	}
+	if strings.Join(got.Params, ",") != "temperature,top_p" {
+		t.Errorf("scripted params = %v", got.Params)
+	}
+	if !d["projector"].Vision {
+		t.Error("an mmproj on the command line no longer declares vision")
+	}
+	if p := d["plain"]; p.Vision || p.Tools != nil || p.Effort != nil || p.Params != nil || p.NoChatTemplate {
+		t.Errorf("metadata without capabilities declared %+v", p)
+	}
+}
