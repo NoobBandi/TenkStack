@@ -17,14 +17,23 @@ pg_throwaway() {
     -v "$dir/data:/var/lib/postgresql" -v "$dir/run:/var/run/postgresql" \
     -e POSTGRES_USER=tenkstack -e POSTGRES_DB=tenkstack -e POSTGRES_HOST_AUTH_METHOD=trust \
     "$PG_IMAGE" -c listen_addresses= -c fsync=off >/dev/null
+  # A fresh data directory is set up by a temporary server that the image's
+  # entrypoint then shuts down before it starts the real one, and pg_isready
+  # answers yes to the temporary one too; a check that landed in that window
+  # passed, and the next one found the server shutting down. So wait for the
+  # entrypoint to say the setup is over as well.
   # -U: the container has no account for the uid it runs as, and pg_isready
   # without one makes "no attempt" rather than checking.
-  local _
+  local _ ready=""
   for _ in $(seq 1 120); do
-    docker exec "$PG_NAME" pg_isready -q -U tenkstack 2>/dev/null && break
+    if docker logs "$PG_NAME" 2>&1 | grep -qE "init process complete|Skipping initialization" &&
+      docker exec "$PG_NAME" pg_isready -q -U tenkstack 2>/dev/null; then
+      ready=1
+      break
+    fi
     sleep 0.5
   done
-  docker exec "$PG_NAME" pg_isready -q -U tenkstack || { docker logs "$PG_NAME" >&2; return 1; }
+  [[ -n $ready ]] || { docker logs "$PG_NAME" >&2; return 1; }
   # shellcheck disable=SC2034 # read by the script that sourced this one
   PG_DSN="host=$dir/run user=tenkstack dbname=tenkstack sslmode=disable"
 }
