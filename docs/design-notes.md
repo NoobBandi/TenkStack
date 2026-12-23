@@ -139,8 +139,11 @@ both:
         context: 513024              # the window in tokens, where no --ctx-size says it
 ```
 
-The console's `/v1/models` adds each model's window as `context_length` (OpenRouter's name for it),
-from `--ctx-size` or the stated `context`, so a client can size itself without being told.
+The console's `/v1/models` describes each model in the fields OpenRouter's model list uses, so a
+client can size its window and offer images, tools and a thinking level without being told:
+`context_length` (from `--ctx-size` or the stated `context`, left out when neither says it),
+`architecture` (input and output modalities), `supported_parameters` and `reasoning` (the effort
+levels, the default, and `mandatory` for an engine that always thinks).
 
 ## A sandboxed frame has no origin
 

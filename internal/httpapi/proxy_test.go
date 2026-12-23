@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/NoobBandi/TenkStack/internal/llamaswap"
@@ -57,9 +58,10 @@ models:
 	}
 }
 
-// /v1/models carries each model's window where the config says it: from
-// --ctx-size, or stated for an entry started through a script of its own.
-func TestModelsListCarriesContextLength(t *testing.T) {
+// /v1/models describes each model the way OpenRouter's list does, from
+// what the config says: the window from --ctx-size or stated, modalities,
+// the request fields it takes, and its thinking levels.
+func TestModelsListDescribesModels(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
 	os.WriteFile(path, []byte(`models:
@@ -69,6 +71,11 @@ func TestModelsListCarriesContextLength(t *testing.T) {
     cmd: /opt/engine/serve.sh ${PORT}
     metadata:
       capabilities:
+        vision: true
+        tools: true
+        reasoning_effort: {levels: [low, high, max], default: high}
+        params: [temperature, top_p, seed]
+        chat_template: false
         context: 513024
   unsaid:
     cmd: /opt/engine/serve.sh ${PORT}
@@ -80,23 +87,60 @@ func TestModelsListCarriesContextLength(t *testing.T) {
 	var list struct {
 		Data []map[string]any `json:"data"`
 	}
-	raw := []byte(`{"object":"list","data":[{"id":"gguf"},{"id":"scripted"},{"id":"unsaid"}]}`)
-	if err := json.Unmarshal(s.withContextLength(raw), &list); err != nil {
+	raw := []byte(`{"object":"list","data":[{"id":"gguf"},{"id":"scripted"},{"id":"unsaid"},{"id":"elsewhere"}]}`)
+	if err := json.Unmarshal(s.describeModels(raw), &list); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]any{"gguf": float64(65536), "scripted": float64(513024), "unsaid": nil}
+	got := map[string]map[string]any{}
 	for _, m := range list.Data {
-		if got := m["context_length"]; got != want[m["id"].(string)] {
-			t.Errorf("%v: context_length = %v, want %v", m["id"], got, want[m["id"].(string)])
-		}
+		got[m["id"].(string)] = m
 	}
+	enc := func(v any) string {
+		var b strings.Builder
+		e := json.NewEncoder(&b)
+		e.SetEscapeHTML(false)
+		e.Encode(v)
+		return strings.TrimSpace(b.String())
+	}
+
+	if got["gguf"]["context_length"] != float64(65536) {
+		t.Errorf("gguf context_length = %v", got["gguf"]["context_length"])
+	}
+	if a := enc(got["gguf"]["architecture"]); a != `{"input_modalities":["text"],"modality":"text->text","output_modalities":["text"]}` {
+		t.Errorf("gguf architecture = %s", a)
+	}
+	if got["gguf"]["reasoning"] != nil {
+		t.Errorf("gguf states no thinking levels: %v", got["gguf"]["reasoning"])
+	}
+
+	sc := got["scripted"]
+	if sc["context_length"] != float64(513024) {
+		t.Errorf("scripted context_length = %v", sc["context_length"])
+	}
+	if a := enc(sc["architecture"]); a != `{"input_modalities":["text","image"],"modality":"text+image->text","output_modalities":["text"]}` {
+		t.Errorf("scripted architecture = %s", a)
+	}
+	if p := enc(sc["supported_parameters"]); p != `["max_tokens","stop","stream","reasoning_effort","seed","temperature","tool_choice","tools","top_p"]` {
+		t.Errorf("scripted supported_parameters = %s", p)
+	}
+	if r := enc(sc["reasoning"]); r != `{"default_effort":"high","mandatory":true,"supported_efforts":["low","high","max"]}` {
+		t.Errorf("scripted reasoning = %s", r)
+	}
+
+	if _, ok := got["unsaid"]["context_length"]; ok {
+		t.Errorf("a window nobody states was guessed: %v", got["unsaid"]["context_length"])
+	}
+	if got["elsewhere"]["architecture"] != nil {
+		t.Errorf("a model the config does not hold was described: %v", got["elsewhere"])
+	}
+
 	var one map[string]any
-	json.Unmarshal(s.withContextLength([]byte(`{"id":"scripted","object":"model"}`)), &one)
+	json.Unmarshal(s.describeModels([]byte(`{"id":"scripted","object":"model"}`)), &one)
 	if one["context_length"] != float64(513024) {
 		t.Errorf("one model: %v", one)
 	}
-	if got := s.withContextLength([]byte("not json")); string(got) != "not json" {
-		t.Errorf("a body that is not JSON changed: %q", got)
+	if out := s.describeModels([]byte("not json")); string(out) != "not json" {
+		t.Errorf("a body that is not JSON changed: %q", out)
 	}
 }
 

@@ -6,6 +6,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
+	"sort"
 	"strings"
 
 	"github.com/NoobBandi/TenkStack/internal/images"
@@ -217,7 +219,7 @@ func (s *Server) proxyV1(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet && resp.StatusCode == http.StatusOK && (path == "models" || strings.HasPrefix(path, "models/")) {
 		raw, err := io.ReadAll(resp.Body)
 		if err == nil {
-			raw = s.withContextLength(raw)
+			raw = s.describeModels(raw)
 		}
 		w.WriteHeader(resp.StatusCode)
 		w.Write(raw)
@@ -326,24 +328,63 @@ func (s *Server) fitForProvider(path string, body []byte) []byte {
 	return body
 }
 
-// withContextLength adds each model's context window to a /v1/models reply
-// as context_length, the name OpenRouter's model list uses and which some
-// clients read to size their own window. llama-swap lists names only, and
-// a client that guesses the window either wastes most of it or overruns it.
-// A model whose window the config does not say is left as it came.
-func (s *Server) withContextLength(raw []byte) []byte {
-	contexts := s.Models.ContextSizes()
-	add := func(m map[string]any) bool {
-		id, _ := m["id"].(string)
-		if n := contexts[s.Config.CanonicalModel(id)]; n > 0 {
-			m["context_length"] = n
-			return true
-		}
-		return false
-	}
+// describeModels adds to a /v1/models reply what each model takes, in the
+// fields OpenRouter's model list uses, which clients read to size their
+// window and to offer images, tools and a thinking level: context_length,
+// architecture (input and output modalities), supported_parameters and
+// reasoning. llama-swap lists names only. Only what the config says is
+// added: a window it does not state is left out rather than guessed.
+func (s *Server) describeModels(raw []byte) []byte {
 	var payload map[string]any
 	if json.Unmarshal(raw, &payload) != nil || payload == nil {
 		return raw
+	}
+	contexts := s.Models.ContextSizes()
+	caps := s.configCapabilities()
+	add := func(m map[string]any) bool {
+		id, _ := m["id"].(string)
+		id = s.Config.CanonicalModel(id)
+		c, known := caps[id]
+		if !known {
+			return false
+		}
+		if n := contexts[id]; n > 0 {
+			m["context_length"] = n
+		}
+		in := []string{"text"}
+		if c.Vision {
+			in = append(in, "image")
+		}
+		if c.Audio {
+			in = append(in, "audio")
+		}
+		m["architecture"] = map[string]any{
+			"modality":          strings.Join(in, "+") + "->text",
+			"input_modalities":  in,
+			"output_modalities": []string{"text"},
+		}
+		params := []string{"max_tokens", "stop", "stream"}
+		if c.Tools {
+			params = append(params, "tools", "tool_choice")
+		}
+		if c.ReasoningEffort != nil {
+			params = append(params, "reasoning_effort")
+		}
+		for _, name := range c.Params {
+			if !slices.Contains(params, name) {
+				params = append(params, name)
+			}
+		}
+		sort.Strings(params[3:])
+		m["supported_parameters"] = params
+		if e := c.ReasoningEffort; e != nil {
+			r := map[string]any{"supported_efforts": e.Levels, "mandatory": c.NoChatTemplate}
+			if e.Default != "" {
+				r["default_effort"] = e.Default
+			}
+			m["reasoning"] = r
+		}
+		return true
 	}
 	changed := false
 	if list, ok := payload["data"].([]any); ok {
@@ -358,8 +399,13 @@ func (s *Server) withContextLength(raw []byte) []byte {
 	if !changed {
 		return raw
 	}
-	if b, err := json.Marshal(payload); err == nil {
-		return b
+	// Unescaped, so the modality reads text+image->text rather than with
+	// its arrow as \u003e.
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(payload) == nil {
+		return bytes.TrimSuffix(out.Bytes(), []byte("\n"))
 	}
 	return raw
 }

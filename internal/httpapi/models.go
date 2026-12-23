@@ -68,10 +68,8 @@ func (s *Server) readModels(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	declared := s.Models.Declared()
-	chatParams := s.Models.ChatParams()
+	configured := s.configCapabilities()
 	sampling, samplingFrom := s.Models.SamplingDefaults()
-	efforts := s.Models.ReasoningEfforts()
 	weights := s.Models.Weights()
 
 	out := make([]map[string]any, 0, len(models))
@@ -113,30 +111,7 @@ func (s *Server) readModels(w http.ResponseWriter, r *http.Request) {
 		if sl, ok := slots[id]; ok && sl != nil {
 			row["slots"] = sl
 		}
-		d := declared[id]
-		caps := api.Capabilities{Source: "config", Vision: d.Vision, Audio: d.Audio, Params: chatParams[id],
-			ReasoningEffort: efforts[id], NoChatTemplate: d.NoChatTemplate}
-		// A server engine has no /props to ask. Tool calling is a launch
-		// flag its record's recommended flags write, so the record says.
-		if p := providers.Get(providerOf[id]); p != nil && p.Tools {
-			caps.Tools = true
-		}
-		// What the entry states about itself wins over what its engine's
-		// record assumes.
-		if d.Tools != nil {
-			caps.Tools = *d.Tools
-		}
-		if d.Effort != nil {
-			caps.ReasoningEffort = d.Effort
-		}
-		if d.Params != nil {
-			caps.Params = map[string]string{}
-			for _, name := range d.Params {
-				if slices.Contains(providers.SamplingControls, name) {
-					caps.Params[name] = name
-				}
-			}
-		}
+		caps := configured[id]
 		if live != nil {
 			caps.Source = "live"
 			caps.Vision, _ = modalities["vision"].(bool)
@@ -400,4 +375,42 @@ func (s *Server) readRecommended(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, api.Recommended{Sampling: gguf.Sampling(target)})
+}
+
+// configCapabilities is what each entry takes as far as the config says:
+// its command line, the weights it names, its engine's record, and what
+// its metadata states. A running llama-server's /props refines it.
+func (s *Server) configCapabilities() map[string]api.Capabilities {
+	declared := s.Models.Declared()
+	chatParams := s.Models.ChatParams()
+	efforts := s.Models.ReasoningEfforts()
+	providerOf := s.Models.ProviderKeys()
+	out := map[string]api.Capabilities{}
+	for id, d := range declared {
+		caps := api.Capabilities{Source: "config", Vision: d.Vision, Audio: d.Audio, Params: chatParams[id],
+			ReasoningEffort: efforts[id], NoChatTemplate: d.NoChatTemplate}
+		// A server engine has no /props to ask. Tool calling is a launch
+		// flag its record's recommended flags write, so the record says.
+		if p := providers.Get(providerOf[id]); p != nil && p.Tools {
+			caps.Tools = true
+		}
+		// What the entry states about itself wins over what its engine's
+		// record assumes.
+		if d.Tools != nil {
+			caps.Tools = *d.Tools
+		}
+		if d.Effort != nil {
+			caps.ReasoningEffort = d.Effort
+		}
+		if d.Params != nil {
+			caps.Params = map[string]string{}
+			for _, name := range d.Params {
+				if slices.Contains(providers.SamplingControls, name) {
+					caps.Params[name] = name
+				}
+			}
+		}
+		out[id] = caps
+	}
+	return out
 }
