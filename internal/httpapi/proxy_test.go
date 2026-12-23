@@ -57,6 +57,49 @@ models:
 	}
 }
 
+// /v1/models carries each model's window where the config says it: from
+// --ctx-size, or stated for an entry started through a script of its own.
+func TestModelsListCarriesContextLength(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	os.WriteFile(path, []byte(`models:
+  gguf:
+    cmd: llama-server --model /m.gguf --ctx-size 65536
+  scripted:
+    cmd: /opt/engine/serve.sh ${PORT}
+    metadata:
+      capabilities:
+        context: 513024
+  unsaid:
+    cmd: /opt/engine/serve.sh ${PORT}
+`), 0o644)
+	store := llamaswap.NewStore(path)
+	store.SkipVerdict = true
+	s := &Server{Config: store, Models: &llamaswap.Models{Store: store, Dir: dir}}
+
+	var list struct {
+		Data []map[string]any `json:"data"`
+	}
+	raw := []byte(`{"object":"list","data":[{"id":"gguf"},{"id":"scripted"},{"id":"unsaid"}]}`)
+	if err := json.Unmarshal(s.withContextLength(raw), &list); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"gguf": float64(65536), "scripted": float64(513024), "unsaid": nil}
+	for _, m := range list.Data {
+		if got := m["context_length"]; got != want[m["id"].(string)] {
+			t.Errorf("%v: context_length = %v, want %v", m["id"], got, want[m["id"].(string)])
+		}
+	}
+	var one map[string]any
+	json.Unmarshal(s.withContextLength([]byte(`{"id":"scripted","object":"model"}`)), &one)
+	if one["context_length"] != float64(513024) {
+		t.Errorf("one model: %v", one)
+	}
+	if got := s.withContextLength([]byte("not json")); string(got) != "not json" {
+		t.Errorf("a body that is not JSON changed: %q", got)
+	}
+}
+
 // The mux decodes %2F before the handler sees the path, so these are what
 // /v1/..%2Flogs and its relatives arrive as.
 func TestUpstreamPathStaysUnderV1(t *testing.T) {

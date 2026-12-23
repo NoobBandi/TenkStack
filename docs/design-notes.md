@@ -136,7 +136,11 @@ both:
         params: [temperature, top_p, top_k, min_p, seed]   # sampling controls it takes
         chat_template: false         # no Jinja template: reasoning_effort is sent as a request
                                      # field, never chat_template_kwargs, which such an engine refuses
+        context: 513024              # the window in tokens, where no --ctx-size says it
 ```
+
+The console's `/v1/models` adds each model's window as `context_length` (OpenRouter's name for it),
+from `--ctx-size` or the stated `context`, so a client can size itself without being told.
 
 ## A sandboxed frame has no origin
 

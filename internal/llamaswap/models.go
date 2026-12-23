@@ -498,8 +498,33 @@ func (m *Models) ContextSizes() map[string]int {
 		} else if mm := anyContext.FindStringSubmatch(e.cmd); mm != nil {
 			out[e.id], _ = strconv.Atoi(mm[1])
 		}
+		// An entry started through a script of its own names no flag to
+		// read; it can state the window (see Declared), and a stated one wins.
+		if n := statedContext(e.spec); n > 0 {
+			out[e.id] = n
+		}
 	}
 	return out
+}
+
+// statedContext is the context an entry's metadata states, 0 when none.
+func statedContext(spec *Mapping) int {
+	if spec == nil {
+		return 0
+	}
+	meta := spec.Map("metadata")
+	if meta == nil {
+		return 0
+	}
+	c := meta.Map("capabilities")
+	if c == nil {
+		return 0
+	}
+	n, err := strconv.Atoi(Scalar(c.Get("context")))
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
 }
 
 var (
@@ -540,7 +565,10 @@ type Declaration struct {
 //	    reasoning_effort: {levels: [low, high, max], default: high}
 //	    params: [temperature, top_p, top_k, min_p, seed]
 //	    chat_template: false
+//	    context: 513024
 //
+// context is the window in tokens, for an entry whose command line names
+// no --ctx-size or other context flag; ContextSizes reads it.
 // A stated value wins over what the command line suggests.
 func (m *Models) Declared() map[string]Declaration {
 	out := map[string]Declaration{}

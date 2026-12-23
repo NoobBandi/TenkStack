@@ -214,6 +214,15 @@ func (s *Server) proxyV1(w http.ResponseWriter, r *http.Request) {
 	if strings.Contains(contentType, "event-stream") {
 		w.Header().Set("Cache-Control", "no-cache")
 	}
+	if r.Method == http.MethodGet && resp.StatusCode == http.StatusOK && (path == "models" || strings.HasPrefix(path, "models/")) {
+		raw, err := io.ReadAll(resp.Body)
+		if err == nil {
+			raw = s.withContextLength(raw)
+		}
+		w.WriteHeader(resp.StatusCode)
+		w.Write(raw)
+		return
+	}
 	w.WriteHeader(resp.StatusCode)
 	flusher, _ := w.(http.Flusher)
 	// A streamed reply from an engine that logs nothing per request is
@@ -315,4 +324,42 @@ func (s *Server) fitForProvider(path string, body []byte) []byte {
 		return b
 	}
 	return body
+}
+
+// withContextLength adds each model's context window to a /v1/models reply
+// as context_length, the name OpenRouter's model list uses and which some
+// clients read to size their own window. llama-swap lists names only, and
+// a client that guesses the window either wastes most of it or overruns it.
+// A model whose window the config does not say is left as it came.
+func (s *Server) withContextLength(raw []byte) []byte {
+	contexts := s.Models.ContextSizes()
+	add := func(m map[string]any) bool {
+		id, _ := m["id"].(string)
+		if n := contexts[s.Config.CanonicalModel(id)]; n > 0 {
+			m["context_length"] = n
+			return true
+		}
+		return false
+	}
+	var payload map[string]any
+	if json.Unmarshal(raw, &payload) != nil || payload == nil {
+		return raw
+	}
+	changed := false
+	if list, ok := payload["data"].([]any); ok {
+		for _, item := range list {
+			if m, ok := item.(map[string]any); ok && add(m) {
+				changed = true
+			}
+		}
+	} else if _, ok := payload["id"]; ok {
+		changed = add(payload)
+	}
+	if !changed {
+		return raw
+	}
+	if b, err := json.Marshal(payload); err == nil {
+		return b
+	}
+	return raw
 }

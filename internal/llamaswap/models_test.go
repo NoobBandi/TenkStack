@@ -97,6 +97,7 @@ func TestDeclaredReadsStatedCapabilities(t *testing.T) {
         reasoning_effort: {levels: [low, high, max], default: high}
         params: [temperature, top_p]
         chat_template: false
+        context: 513024
   projector:
     cmd: llama-server --model a.gguf --mmproj mm.gguf
   plain:
@@ -117,6 +118,13 @@ func TestDeclaredReadsStatedCapabilities(t *testing.T) {
 	}
 	if strings.Join(got.Params, ",") != "temperature,top_p" {
 		t.Errorf("scripted params = %v", got.Params)
+	}
+	ctx := (&Models{Store: s, Dir: dir}).ContextSizes()
+	if ctx["scripted"] != 513024 {
+		t.Errorf("stated context = %d", ctx["scripted"])
+	}
+	if _, ok := ctx["plain"]; ok {
+		t.Errorf("an entry stating no context got %d", ctx["plain"])
 	}
 	if !d["projector"].Vision {
 		t.Error("an mmproj on the command line no longer declares vision")
