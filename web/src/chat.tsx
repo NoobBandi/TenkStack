@@ -61,6 +61,13 @@ export interface Turn extends ChatMessage {
    *  worked out from when the server reports tokens but no timings --
    *  vLLM sends usage and nothing else. */
   decode_ms?: number;
+  /** While llama-swap loads the model: its latest status line. */
+  loading?: string;
+  /** How long the model took to load before this reply could start. */
+  load_ms?: number;
+  /** Why the reply failed. Shown where the reply would have been, and never
+   *  sent back to the model or saved. */
+  error?: string;
 }
 
 /**
@@ -342,7 +349,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     messages: Turn[], activeModel: string, controller: AbortController,
     pythonTool: ToolSpec | null,
   ): Promise<Turn> => {
-    const startedAt = performance.now();
+    let startedAt = performance.now();
     setStreamStartedAt(startedAt);
     let ttft: number | undefined;
     // The reasoning block runs from its first token to the first word of the
@@ -397,6 +404,22 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           ? { tools: [pythonTool, ...(searchable ? SEARCH_TOOLS : [])] }
           : {}),
       })) {
+        // A load in front of the reply is the loader's time, not the model's:
+        // the clocks start again once it is done.
+        if (delta.loading !== undefined) {
+          pending.loading = delta.loading;
+          if (performance.now() - lastFlush >= FLUSH_INTERVAL_MS) flush();
+          continue;
+        }
+        if (delta.loaded) {
+          pending.loading = undefined;
+          pending.load_ms = performance.now() - startedAt;
+          startedAt = performance.now();
+          setStreamStartedAt(startedAt);
+          lastFlush = 0;
+          flush();
+          continue;
+        }
         if ((delta.content || delta.reasoning) && ttft === undefined) {
           ttft = performance.now() - startedAt;
           // Show the first token at once; the moment the user is watching for
@@ -630,8 +653,17 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       }
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
-        setError((err as Error).message);
-        if (!last?.content) setTurns((prev) => prev.slice(0, -1));
+        // Kept in the thread, under the question it failed, with a retry
+        // beside it. A toast was gone before anyone read it, and the empty
+        // reply it replaced looked like a model that had nothing to say.
+        const reason = (err as Error).message || '請求失敗';
+        setTurns((prev) => {
+          const next = [...prev];
+          const tail = next[next.length - 1];
+          if (tail?.role === 'assistant') next[next.length - 1] = { ...tail, loading: undefined, error: reason };
+          else next.push({ role: 'assistant', content: '', error: reason, model: activeModel });
+          return next;
+        });
       }
     } finally {
       setStreaming(false);
@@ -653,7 +685,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     if ((!content && images.length === 0) || !model || streaming) return;
     setDraft('');
     setImages([]);
-    void run([...turns, {
+    // A failed reply stays on screen but is not part of the conversation.
+    const kept = turns.filter((t) => !(t.error && !t.content && !t.tool_calls?.length));
+    void run([...kept, {
       role: 'user',
       content: content || '請描述這張圖片。',
       images: images.length ? images : undefined,

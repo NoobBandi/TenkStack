@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { App as AntApp, Button, Image, Select, Space, Tooltip, Typography } from 'antd';
 import {
-  ClearOutlined, CloseOutlined, CodeOutlined, FileTextOutlined,
+  CloseOutlined, CodeOutlined, FileTextOutlined, FormOutlined,
   HistoryOutlined, PaperClipOutlined, SendOutlined, SlidersOutlined,
   StopOutlined
 } from '@ant-design/icons';
@@ -115,7 +115,7 @@ export default function Composer({
 
       if (isImage) {
         if (!capabilities?.vision) {
-          toast.warning(`${file.name}：這個模型沒有載入視覺投影檔，無法讀圖`);
+          toast.warning(`${file.name}：這個模型不能讀圖`);
           continue;
         }
         if (file.size > MAX_IMAGE_BYTES) {
@@ -186,7 +186,7 @@ export default function Composer({
           onPasteFiles={(files) => void attach(files)}
           onInFenceChange={setInCode}
           disabled={disabled}
-          placeholder={placeholder ?? '輸入訊息…  ``` 開啟程式碼區塊，Enter 送出，Shift+Enter 換行'}
+          placeholder={placeholder ?? '輸入訊息…（輸入 ``` 開始程式碼區塊）'}
         />
 
         {/* Left of the divide is what this message will be -- what is attached
@@ -198,7 +198,7 @@ export default function Composer({
         }}>
           <Tooltip title={capabilities?.vision
             ? '附加檔案或圖片，圖片也可直接貼上'
-            : '附加文字或程式碼檔。這個模型沒有載入視覺投影檔，無法讀圖'}>
+            : '附加文字或程式碼檔。這個模型不能讀圖'}>
             <Button type="text" className="composer-btn"
                     icon={capabilities?.vision ? <PaperClipOutlined /> : <FileTextOutlined />}
                     onClick={() => filePicker.current?.click()} />
@@ -216,8 +216,8 @@ export default function Composer({
             // Shrinks rather than forcing the row to wrap: on a narrow window a
             // 190px minimum pushed the send button onto its own line, and on a
             // phone even 110px pushed it off the edge.
-            style={{ flex: '0 1 210px', minWidth: 0 }}
-            popupMatchSelectWidth={240}
+            style={{ flex: '0 1 300px', minWidth: 0 }}
+            popupMatchSelectWidth={320}
             variant="borderless"
             options={models.map((m) => ({
               value: m.id,
@@ -283,7 +283,7 @@ export default function Composer({
           </Tooltip>
 
           <Tooltip title="開始新對話">
-            <Button type="text" className="composer-btn" icon={<ClearOutlined />}
+            <Button type="text" className="composer-btn" icon={<FormOutlined />}
                     disabled={!canClear} onClick={onClear} />
           </Tooltip>
 

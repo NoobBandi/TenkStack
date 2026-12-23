@@ -1414,6 +1414,10 @@ export interface ChatDelta {
    *  because the arguments arrive a few characters at a time and half a JSON
    *  object is not something a caller can do anything with. */
   tool_calls?: ToolCall[];
+  /** llama-swap is loading the model: its latest status line. */
+  loading?: string;
+  /** The load finished; what comes after is the model's own. */
+  loaded?: boolean;
 }
 
 /**
@@ -1516,7 +1520,13 @@ export async function* chatStream(options: ChatOptions): AsyncGenerator<ChatDelt
 
   if (!response.ok || !response.body) {
     const detail = await response.text().catch(() => response.statusText);
-    throw new Error(detail.slice(0, 300) || `HTTP ${response.status}`);
+    // OpenAI-shaped refusals carry the sentence worth reading inside JSON.
+    let said = detail;
+    try {
+      const parsed = JSON.parse(detail);
+      said = parsed?.error?.message ?? parsed?.detail ?? detail;
+    } catch { /* not JSON: shown as it came */ }
+    throw new Error(String(said).slice(0, 300) || `HTTP ${response.status}`);
   }
 
   const reader = response.body.getReader();
@@ -1537,6 +1547,51 @@ export async function* chatStream(options: ChatOptions): AsyncGenerator<ChatDelt
    * exactly that reason.
    */
   const building = new Map<number, ToolCall>();
+
+  /*
+   * llama-swap (sendLoadingState) streams a model's load as reasoning text
+   * ahead of the reply: a rule of box-drawing characters, "llama-swap loading
+   * model: <id>", a line per few seconds, "Done! (36.29s)", and a closing rule.
+   * Taken for reasoning it was saved as the model's thoughts, counted in its
+   * thinking time and speed, and when the engine then refused the request the
+   * reply was that text alone. So it is split off here and reported as what it
+   * is. Reasoning is held back only while it could still be that header.
+   */
+  const RULE = /^━+\s*$/m;
+  let load = 'maybe' as 'maybe' | 'in' | 'out';
+  let held = '';
+  let loadedSeen = false;
+  let sawReply = false;
+  // The loader's block is followed by a blank line or two of its own.
+  let trimLead = false;
+  const fromLoader = (text: string): ChatDelta[] => {
+    held += text;
+    if (load === 'maybe') {
+      const header = '━';
+      const looksLike = held.trimStart().startsWith(header);
+      if (!looksLike && held.trim().length > 0) {
+        load = 'out';
+        const all = held; held = '';
+        return [{ reasoning: all }];
+      }
+      if (!held.includes('llama-swap loading model')) return [];
+      load = 'in';
+    }
+    // Inside the block: everything up to the second rule is the loader's.
+    const lines = held.split('\n');
+    const rules = lines.reduce<number[]>((at, line, i) => (RULE.test(line) ? [...at, i] : at), []);
+    if (rules.length < 2) {
+      const status = lines.filter((l) => l.trim() && !RULE.test(l)).pop() ?? '';
+      return [{ loading: status.replace(/\s*\.{3,}\s*$/, '…') }];
+    }
+    load = 'out';
+    loadedSeen = true;
+    const rest = lines.slice(rules[1] + 1).join('\n').replace(/^\s+/, '');
+    held = '';
+    if (rest) sawReply = true;
+    trimLead = !rest;
+    return rest ? [{ loaded: true }, { reasoning: rest }] : [{ loaded: true }];
+  };
 
   const absorb = (fragments: unknown): ToolCall[] | undefined => {
     if (!Array.isArray(fragments)) return undefined;
@@ -1588,9 +1643,29 @@ export async function* chatStream(options: ChatOptions): AsyncGenerator<ChatDelt
       }
       {
         const delta = parsed.choices?.[0]?.delta ?? {};
+        let reasoning: string | undefined = delta.reasoning_content ?? delta.reasoning ?? undefined;
+        if (load !== 'out') {
+          if (reasoning) {
+            for (const d of fromLoader(reasoning)) yield d;
+            reasoning = undefined;
+          } else if (delta.content || delta.tool_calls) {
+            // The reply began without a load in front of it.
+            if (held) yield { reasoning: held };
+            held = '';
+            load = 'out';
+          }
+        }
+        if (trimLead && reasoning) {
+          reasoning = reasoning.replace(/^\s+/, '') || undefined;
+          if (reasoning) trimLead = false;
+        }
+        if (delta.content) trimLead = false;
+        if (delta.content || reasoning || delta.tool_calls || parsed.choices?.[0]?.finish_reason) {
+          sawReply = true;
+        }
         yield {
           content: delta.content ?? undefined,
-          reasoning: delta.reasoning_content ?? delta.reasoning ?? undefined,
+          reasoning,
           usage: parsed.usage ?? undefined,
           timings: parsed.timings ?? undefined,
           finish_reason: parsed.choices?.[0]?.finish_reason ?? undefined,
@@ -1599,6 +1674,12 @@ export async function* chatStream(options: ChatOptions): AsyncGenerator<ChatDelt
       }
     }
   }
+  // A load that ended the stream: llama-swap had already answered 200 when the
+  // engine refused the request, and nothing of the refusal reached here.
+  if (load === 'in' || (loadedSeen && !sawReply)) {
+    throw new Error('模型載入完成，但沒有回覆。可能是請求被引擎拒絕，請查看「日誌」頁。');
+  }
+  if (load === 'maybe' && held) yield { reasoning: held };
 }
 
 // ---------------------------------------------------------------------------

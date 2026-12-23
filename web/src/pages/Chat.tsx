@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, App as AntApp, Button, Drawer, Empty, Grid, Image, Space, Tag,
+  Alert, App as AntApp, Button, Drawer, Grid, Image, Space, Tag,
   Tooltip, Typography,
 } from 'antd';
 import {
-  CopyOutlined, DownOutlined, FileOutlined, RedoOutlined, ReloadOutlined, SlidersOutlined,
+  CopyOutlined, DownOutlined, ExclamationCircleOutlined, FileOutlined, InfoCircleOutlined,
+  RedoOutlined, ReloadOutlined, SlidersOutlined,
 } from '@ant-design/icons';
 import Composer from '../components/Composer';
 import ChatSettings from '../components/ChatSettings';
@@ -15,9 +16,9 @@ import Markdown, { lastVisualBlock, splitCode } from '../components/Markdown';
 import Trace from '../components/Trace';
 import { useStream } from '../stream';
 import { foldExchanges, useChat, type ExchangeFile, type Turn } from '../chat';
-import { sandboxFileUrl } from '../api';
+import { sandboxFileUrl, type ModelInfo } from '../api';
 import { bytes } from '../components/files/kit';
-import { LINE, MONO } from '../theme';
+import { ACCENT, LINE, MONO } from '../theme';
 import { useNarrow } from '../components/Sidebar';
 import { benchActive, pauseMessage, useBenchStatus } from '../benchState';
 
@@ -55,6 +56,67 @@ const SUGGESTIONS = [
   '寫一個 Python 的 LRU cache，含測試',
   '這台機器適合跑多大的模型？',
 ];
+
+/**
+ * What an empty thread opens on: which model will answer, whether it is
+ * ready, and what it can be given. A newcomer's first question is "what can I
+ * do here", and a grey inbox icon answered nothing.
+ */
+function Welcome({ model, onPick, disabled }: {
+  model: ModelInfo | undefined;
+  onPick: (text: string) => void;
+  disabled: boolean;
+}) {
+  const caps = model?.capabilities;
+  const ready = model?.state === 'ready';
+  const can: { label: string; hint: string }[] = [];
+  if (caps?.vision) can.push({ label: '讀圖', hint: '附加或直接貼上圖片' });
+  if (caps?.tools) can.push({ label: 'Agent', hint: '開啟後模型能寫 Python 執行' });
+  if (caps?.reasoning_effort?.levels?.length) can.push({ label: '思考深度', hint: '在參數裡調整' });
+  if (model?.ctx_size) {
+    const k = model.ctx_size / 1024;
+    can.push({ label: `上下文 ${k >= 1000 ? `${(k / 1024).toFixed(0)}M` : `${Math.round(k)}K`}`, hint: '一段對話能放的 token 數' });
+  }
+  return (
+    <div style={{ maxWidth: 640, margin: '0 auto', paddingTop: '14vh', textAlign: 'center' }}>
+      <Text style={{ fontSize: 20, fontWeight: 500, display: 'block' }}>
+        {model ? (model.name || model.id) : '還沒有可用的模型'}
+      </Text>
+      {model && (
+        <Text style={{ fontSize: 12, opacity: 0.5, display: 'block', marginTop: 6 }}>
+          <span style={{
+            width: 6, height: 6, borderRadius: '50%', display: 'inline-block', marginInlineEnd: 6,
+            verticalAlign: 'middle',
+            background: ready ? ACCENT.ok : model.state === 'starting' ? ACCENT.warn : LINE.strong,
+          }} />
+          {ready ? '已載入，可以直接開始'
+            : model.state === 'starting' ? '載入中…'
+            : '尚未載入，送出第一則訊息時會先載入'}
+        </Text>
+      )}
+      {can.length > 0 && (
+        <Space size={6} wrap style={{ justifyContent: 'center', marginTop: 14 }}>
+          {can.map((c) => (
+            <Tooltip key={c.label} title={c.hint}>
+              <Tag bordered={false} style={{ marginInlineEnd: 0, fontSize: 12 }}>{c.label}</Tag>
+            </Tooltip>
+          ))}
+        </Space>
+      )}
+      <div style={{
+        display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
+        gap: 8, marginTop: 28, textAlign: 'start',
+      }}>
+        {SUGGESTIONS.map((s) => (
+          <button key={s} type="button" className="chat-suggestion" disabled={disabled}
+                  onClick={() => onPick(s)}>
+            {s}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 /**
  * Seconds since the request went out, ticking.
@@ -97,6 +159,7 @@ function TurnStats({ turn }: { turn: Turn }) {
     if (turn.usage.prompt_tokens) bits.push(`輸入 ${turn.usage.prompt_tokens}`);
   }
   if (turn.ttft_ms !== undefined) bits.push(`首字 ${(turn.ttft_ms / 1000).toFixed(2)}s`);
+  if (turn.load_ms) bits.push(`載入模型 ${(turn.load_ms / 1000).toFixed(0)}s`);
 
   return (
     <Tooltip title={t
@@ -214,9 +277,13 @@ function ChatInner() {
   const [showSettings, setShowSettings] = useState(
     () => localStorage.getItem('chat.settings') === 'on',
   );
-  const [showHistory, setShowHistory] = useState(
-    () => localStorage.getItem('chat.history') === 'on',
-  );
+  // Open by default where it fits beside the thread: the list of earlier
+  // conversations is how a returning user finds their way back, and hidden
+  // behind a clock icon at the far end of the composer nobody found it.
+  const [showHistory, setShowHistory] = useState(() => {
+    const saved = localStorage.getItem('chat.history');
+    return saved ? saved === 'on' : window.innerWidth >= 1200;
+  });
   const [previewWidth, setPreviewWidth] = useState(() => {
     const saved = Number(localStorage.getItem('chat.previewWidth'));
     return Number.isFinite(saved) && saved >= PREVIEW_MIN ? saved : PREVIEW_DEFAULT;
@@ -406,13 +473,19 @@ function ChatInner() {
         {visionLost && (
           <Alert type="warning" showIcon closable style={{ marginBottom: 12 }}
                  message="目前的模型讀不到這段對話裡的圖片"
-                 description="它沒有載入視覺投影檔，圖片會被略過而不會報錯。要讓它看圖，請換回有視覺能力的模型。" />
+                 description="它不能讀圖，圖片會被略過而不會報錯。要讓它看圖，請換回能讀圖的模型。" />
         )}
 
+        {/* A line, not a banner: continuing with another model is normal, and
+            each reply's byline already names who wrote it. A boxed alert sat
+            over every older thread opened, taking a fifth of the window. */}
         {priorModels.length > 0 && (
-          <Alert type="info" showIcon closable style={{ marginBottom: 12 }}
-                 message={`這段對話混用了模型：${priorModels.join('、')}`}
-                 description="接續是可行的——歷史只是文字。每則回覆上方標示的是實際產生它的模型。" />
+          <Tooltip title="接續是可行的，歷史只是文字。每則回覆上方標示的是實際產生它的模型。">
+            <Text style={{ fontSize: 12, opacity: 0.45, marginBottom: 8, display: 'block' }}>
+              <InfoCircleOutlined style={{ marginInlineEnd: 6 }} />
+              這段對話之前由 {priorModels.join('、')} 回覆，接下來改由目前選的模型接手
+            </Text>
+          </Tooltip>
         )}
 
         <div style={{ position: 'relative', flex: 1, minHeight: 0 }}>
@@ -422,17 +495,7 @@ function ChatInner() {
             style={{ height: '100%', overflowY: 'auto', paddingRight: 12 }}
           >
             {turns.length === 0 ? (
-              <div style={{ paddingTop: '18vh' }}>
-                <Empty description="開始一段對話" image={Empty.PRESENTED_IMAGE_SIMPLE} />
-                <Space wrap size={8} style={{ justifyContent: 'center', width: '100%', marginTop: 16 }}>
-                  {SUGGESTIONS.map((s) => (
-                    <Button key={s} size="small" onClick={() => send(s)} disabled={!model || paused}
-                            style={{ maxWidth: '100%', height: 'auto', whiteSpace: 'normal' }}>
-                      {s}
-                    </Button>
-                  ))}
-                </Space>
-              </div>
+              <Welcome model={active} onPick={(s) => send(s)} disabled={!model || paused} />
             ) : (
               exchanges.map((exchange, index) => {
                 const isLast = index === exchanges.length - 1;
@@ -570,6 +633,27 @@ function ChatInner() {
 
                         {answer?.content ? <Markdown>{answer.content}</Markdown> : null}
 
+                        {answer?.error && (
+                          <div style={{
+                            display: 'flex', gap: 10, alignItems: 'flex-start',
+                            marginTop: answer.content ? 10 : 0, padding: '10px 12px',
+                            borderRadius: 8, background: 'rgba(224,92,92,0.08)',
+                            border: '1px solid rgba(224,92,92,0.28)',
+                          }}>
+                            <ExclamationCircleOutlined style={{ color: ACCENT.error, marginTop: 3 }} />
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <Text style={{ fontSize: 13, display: 'block' }}>沒有取得回覆</Text>
+                              <Text style={{
+                                fontSize: 12, opacity: 0.6, fontFamily: MONO, display: 'block',
+                                wordBreak: 'break-word', marginTop: 2,
+                              }}>{answer.error}</Text>
+                            </div>
+                            {isLast && !streaming && (
+                              <Button size="small" icon={<RedoOutlined />} onClick={regenerate}>重試</Button>
+                            )}
+                          </div>
+                        )}
+
                         {/* The figures the run drew, with the answer rather
                             than inside the working. Asked for a chart, the
                             chart is the reply; it should not need a code row
@@ -589,7 +673,9 @@ function ChatInner() {
                         {tracing && !exchange.steps.length && (
                           <Space size={8}>
                             <Text style={{ fontSize: 12, opacity: 0.4 }}>
-                              {step > 1 ? `第 ${step} 步・思考中…` : '思考中…'}
+                              {answer?.loading !== undefined
+                                ? `正在載入模型${answer.loading ? `・${answer.loading}` : '…'}`
+                                : step > 1 ? `第 ${step} 步・思考中…` : '思考中…'}
                             </Text>
                             <Elapsed since={streamStartedAt} />
                           </Space>
