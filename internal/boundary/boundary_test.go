@@ -58,6 +58,7 @@ var allowed = map[string][]string{
 	"images":           {},
 	"visioncache":      {"store"},
 	"search":           {"api"},
+	"webtools":         {"api"},
 	// The agent's Python: builds its image, runs a container per conversation.
 	"sandbox":  {"api"},
 	"catalog":  {"api", "locations", "hfmodel"},
@@ -81,7 +82,7 @@ var allowed = map[string][]string{
 
 	// The HTTP surface may reach every domain package.
 	"httpapi": {"api", "paths", "locations", "ports", "vendors", "providers", "auth", "users", "settings", "system", "gpu", "gpuhistory",
-		"journal", "activity", "llamaswap", "hftoken", "containers", "containerhistory", "backends", "flags", "gguf", "channels", "network", "versions", "comfy", "blobs", "chats", "images", "visioncache", "search", "catalog", "files", "release", "quant", "store", "schema", "bench", "profile", "tuning", "registry", "sandbox"},
+		"journal", "activity", "llamaswap", "hftoken", "containers", "containerhistory", "backends", "flags", "gguf", "channels", "network", "versions", "comfy", "blobs", "chats", "images", "visioncache", "search", "catalog", "files", "release", "quant", "store", "schema", "bench", "profile", "tuning", "registry", "sandbox", "webtools"},
 	"boundary": {},
 }
 

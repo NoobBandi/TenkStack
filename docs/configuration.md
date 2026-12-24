@@ -72,7 +72,7 @@ together, or uninstall and install again with the new value.
 |---|---|---|
 | `CONSOLE_LISTEN` | `127.0.0.1:8071` | Where the binary serves; `-listen` overrides it, and the installed unit passes `-listen 127.0.0.1:$CONSOLE_PORT` |
 | `CONSOLE_WEB_DIST` | unset | Serve the frontend from this directory instead of the embedded copy (same as `-web`) |
-| `CONSOLE_SEARXNG_URL` | `http://127.0.0.1:8090` | Where the agent's searches go |
+| `CONSOLE_SEARXNG_URL` | `http://127.0.0.1:8090` | Where the agent's searches and the API's hosted web search go |
 | `CONSOLE_FILE_ROOTS` | your home, plus `/mnt` and `/media` when not empty | What the file browser may reach besides the model and ComfyUI directories (always offered): `label=path` entries separated by `;`, with `ro:` before a path to make it read-only |
 | `CONSOLE_FILE_DENY` | unset | Extra paths refused from every root, separated by `:`. Always refused: the state directory, `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.docker`, `~/.kube` and a few more |
 | `TENKSTACK_REPO` | `NoobBandi/TenkStack` | The GitHub repository the update check asks |

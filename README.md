@@ -40,7 +40,9 @@ English.
 - **Files, logs, users**: a file browser, one log view for every service,
   accounts and API keys, and one-click updates.
 - **API**: `/v1/chat/completions` (OpenAI) and `/v1/messages` (Anthropic), so
-  Claude Code, Codex and other tools can use your models.
+  Claude Code, Codex and other tools can use your models. The APIs' hosted web
+  search works with every model, run through SearXNG
+  ([docs/api.md](docs/api.md)).
 
 ## Supported hardware
 
@@ -170,6 +172,7 @@ listens only on loopback, so nothing is reachable without signing in.
 
 - [docs/configuration.md](docs/configuration.md): paths, ports, environment
   variables and database backups
+- [docs/api.md](docs/api.md): the model API and its hosted web search
 - [docs/design-notes.md](docs/design-notes.md): why things are built the way
   they are
 - [SECURITY.md](SECURITY.md): the security model and how to report a

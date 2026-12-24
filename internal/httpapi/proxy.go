@@ -12,6 +12,7 @@ import (
 
 	"github.com/NoobBandi/TenkStack/internal/images"
 	"github.com/NoobBandi/TenkStack/internal/providers"
+	"github.com/NoobBandi/TenkStack/internal/webtools"
 )
 
 // logRequestShape reports the shape of a completion request, never the
@@ -184,6 +185,17 @@ func (s *Server) proxyV1(w http.ResponseWriter, r *http.Request) {
 	}
 
 	body = s.fitForProvider(path, body)
+	if r.Method == http.MethodPost {
+		plan, err := webtools.Prepare(path, body, s.webGrant(r))
+		if refusal, ok := err.(*webtools.Refusal); ok {
+			refusal.Write(w)
+			return
+		}
+		if plan != nil {
+			s.runWebTools(w, r, path, plan)
+			return
+		}
+	}
 	body, asked := s.askUsagePerChunk(path, body)
 
 	target := s.LlamaSwap.Base + "/v1/" + path

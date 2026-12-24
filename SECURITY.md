@@ -47,7 +47,12 @@ such route, not only hidden in the interface.
 **API keys reach only `/v1`.** A key is for a client of the model API (Claude
 Code, Codex, a script); the console's own `/api` refuses it and wants a
 signed-in browser session instead. A leaked key can use the models as its
-owner, and nothing else.
+owner, and nothing else. Through the API's hosted web tools
+([docs/api.md](docs/api.md)) every key can also search, which asks only
+SearXNG. Only an administrator's key can have pages read, because that makes
+the machine fetch the URLs a request names. The reader refuses loopback,
+private, link-local and Tailscale addresses, so even then this machine and
+the LAN are out of reach.
 
 **The console's administrator is effectively root on the host.** The console
 runs as an ordinary user, but the installer puts that user in the `docker`
