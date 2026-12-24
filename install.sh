@@ -1072,6 +1072,46 @@ write_searxng() {
   else
     skip "$(L "SearXNG secret 已存在" "SearXNG secret already there")"
   fi
+  # SearXNG's own defaults serve HTML only and the console asks for JSON, so
+  # without this file every search is refused while /healthz still answers.
+  # The secret comes from the environment, not from here. Written once; an
+  # administrator's own changes are kept.
+  if [[ ! -s $dir/config/settings.yml ]]; then
+    run bash -c "cat > '$dir/config/settings.yml' <<'YML'
+# Written by the TenkStack installer. use_default_settings keeps every engine
+# and preference SearXNG ships with; only what has to differ is here.
+use_default_settings: true
+
+server:
+  # The limiter stops a public instance being scraped. This one is on
+  # loopback and its caller asks several times in one turn.
+  limiter: false
+  image_proxy: true
+
+search:
+  # JSON is what the console reads; HTML stays for checking by hand.
+  formats:
+    - html
+    - json
+  safe_search: 1
+
+outgoing:
+  request_timeout: 6.0
+  max_request_timeout: 12.0
+
+# Since 2026.12 the default web engines are only DuckDuckGo and Google CSE,
+# which answer many addresses with a CAPTCHA or a rate limit. Bing and Yahoo
+# usually answer, and Yahoo is good on Chinese queries.
+engines:
+  - name: bing
+    disabled: false
+  - name: yahoo
+    disabled: false
+YML"
+    ok "SearXNG settings.yml"
+  else
+    skip "$(L "SearXNG settings.yml 已存在" "SearXNG settings.yml already there")"
+  fi
   local docker; docker=$(command -v docker || echo /usr/bin/docker)
   local unit="$HOME/.config/systemd/user/tenkstack-searxng.service"
   run mkdir -p "$(dirname "$unit")"
