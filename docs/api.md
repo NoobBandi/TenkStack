@@ -22,6 +22,12 @@ runs them itself, through the SearXNG it installs:
 | Responses | `{"type": "web_search"}` (or `web_search_preview`) in `tools` | `web_search_call` items with the query and sources |
 | Chat Completions | `"web_search_options": {}`, or `{"type": "web_search"}` in `tools` | The answer only, as OpenAI's search models give it |
 
+TenkStack's own names work in all three APIs as well: `{"type": "ts_web_search"}`
+to search and `{"type": "ts_web_fetch"}` to read pages, with or without a
+version after them (`ts_web_search_20261224`). They take the same options as
+the official names, and each means exactly one tool. `ts_web_search` alone
+never reads pages, not even for an administrator.
+
 Each hosted tool becomes an ordinary function tool for the engine. When the
 model calls it, the console searches or reads the page, adds the result to
 the conversation and asks the engine again, until the model answers without

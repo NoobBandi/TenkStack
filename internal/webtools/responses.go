@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"net/http"
-	"strings"
 )
 
 // prepareResponses takes OpenAI's web_search tool out of a /v1/responses
@@ -16,13 +15,19 @@ func prepareResponses(payload map[string]any, grant Grant) (*Plan, error) {
 	p := &Plan{format: formatResponses, payload: payload, limit: contextLimit(nil)}
 	var kept []any
 	var names []string
+	implied := false
 	for _, t := range tools {
 		m := obj(t)
 		typ, _ := m["type"].(string)
-		if strings.HasPrefix(typ, "web_search") {
+		switch hosted(typ) {
+		case searchTool:
 			p.search = true
+			implied = implied || impliesFetch(typ)
 			p.limit = contextLimit(m["search_context_size"])
 			p.searchFilter.allowed = domains(obj(m["filters"])["allowed_domains"])
+			continue
+		case fetchTool:
+			p.read = true
 			continue
 		}
 		kept = append(kept, t)
@@ -30,20 +35,20 @@ func prepareResponses(payload map[string]any, grant Grant) (*Plan, error) {
 			names = append(names, n)
 		}
 	}
-	if !p.search {
+	if !p.search && !p.read {
 		return nil, nil
 	}
 	if err := p.refuse(grant, names); err != nil {
 		return nil, err
 	}
-	p.read = grant.Read
+	p.read = p.read || (implied && grant.Read)
 	p.readFilter = p.searchFilter
 	for _, s := range p.specs() {
 		kept = append(kept, map[string]any{"type": "function", "name": s.name, "description": s.description, "parameters": s.params})
 	}
 	payload["tools"] = kept
 	if tc := obj(payload["tool_choice"]); tc != nil {
-		if typ, _ := tc["type"].(string); strings.HasPrefix(typ, "web_search") {
+		if typ, _ := tc["type"].(string); hosted(typ) == searchTool {
 			payload["tool_choice"] = map[string]any{"type": "function", "name": searchTool}
 		}
 	}

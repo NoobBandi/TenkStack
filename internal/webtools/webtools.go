@@ -219,6 +219,26 @@ func (p *Plan) specs() []spec {
 	return out
 }
 
+// hosted says which hosted tool a tool entry's type asks for: the APIs' own
+// names (web_search_20250305, web_search, web_fetch_20250910, ...) or
+// TenkStack's ts_web_search and ts_web_fetch, which every format takes, with
+// or without a version after them.
+func hosted(typ string) string {
+	switch {
+	case strings.HasPrefix(typ, "ts_web_search"), strings.HasPrefix(typ, "web_search"):
+		return searchTool
+	case strings.HasPrefix(typ, "ts_web_fetch"), strings.HasPrefix(typ, "web_fetch_"):
+		return fetchTool
+	}
+	return ""
+}
+
+// impliesFetch is OpenAI's own web_search, which opens pages as well as
+// searching; TenkStack's names say exactly which tool they mean.
+func impliesFetch(typ string) bool {
+	return strings.HasPrefix(typ, "web_search")
+}
+
 func (p *Plan) isOurs(name string) bool {
 	return (name == searchTool && p.search) || (name == fetchTool && p.read)
 }

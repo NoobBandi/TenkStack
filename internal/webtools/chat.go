@@ -19,12 +19,19 @@ func prepareChat(payload map[string]any, grant Grant) (*Plan, error) {
 		delete(payload, "web_search_options")
 	}
 	tools, _ := payload["tools"].([]any)
+	implied := p.search
 	var kept []any
 	var names []string
 	for _, t := range tools {
 		m := obj(t)
-		if typ, _ := m["type"].(string); strings.HasPrefix(typ, "web_search") {
+		typ, _ := m["type"].(string)
+		if hosted(typ) == fetchTool {
+			p.read = true
+			continue
+		}
+		if hosted(typ) == searchTool {
 			p.search = true
+			implied = implied || impliesFetch(typ)
 			if size, ok := m["search_context_size"]; ok {
 				p.limit = contextLimit(size)
 			}
@@ -35,20 +42,20 @@ func prepareChat(payload map[string]any, grant Grant) (*Plan, error) {
 			names = append(names, n)
 		}
 	}
-	if !p.search {
+	if !p.search && !p.read {
 		return nil, nil
 	}
 	if err := p.refuse(grant, names); err != nil {
 		return nil, err
 	}
-	p.read = grant.Read
+	p.read = p.read || (implied && grant.Read)
 	for _, s := range p.specs() {
 		kept = append(kept, map[string]any{"type": "function",
 			"function": map[string]any{"name": s.name, "description": s.description, "parameters": s.params}})
 	}
 	payload["tools"] = kept
 	if tc := obj(payload["tool_choice"]); tc != nil {
-		if typ, _ := tc["type"].(string); strings.HasPrefix(typ, "web_search") {
+		if typ, _ := tc["type"].(string); hosted(typ) == searchTool {
 			payload["tool_choice"] = map[string]any{"type": "function", "function": map[string]any{"name": searchTool}}
 		}
 	}

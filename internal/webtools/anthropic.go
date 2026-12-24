@@ -18,12 +18,12 @@ func prepareMessages(payload map[string]any, grant Grant) (*Plan, error) {
 	for _, t := range tools {
 		m := obj(t)
 		typ, _ := m["type"].(string)
-		switch {
-		case strings.HasPrefix(typ, "web_search_"):
+		switch hosted(typ) {
+		case searchTool:
 			p.search = true
 			p.maxSearch = int(num(m["max_uses"]))
 			p.searchFilter = filter{domains(m["allowed_domains"]), domains(m["blocked_domains"])}
-		case strings.HasPrefix(typ, "web_fetch_"):
+		case fetchTool:
 			p.read = true
 			p.maxRead = int(num(m["max_uses"]))
 			p.readFilter = filter{domains(m["allowed_domains"]), domains(m["blocked_domains"])}

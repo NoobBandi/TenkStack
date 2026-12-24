@@ -527,3 +527,41 @@ func TestTurnsAreBounded(t *testing.T) {
 		t.Errorf("the last request has no tools: %v", e.bodies[maxTurns-1]["tools"])
 	}
 }
+
+// TenkStack's own names work in every format, with or without a version,
+// and say exactly which tool they mean: ts_web_search does not read pages
+// even for an administrator, and ts_web_fetch is refused to a member.
+func TestTenkStackNames(t *testing.T) {
+	admin, member := Grant{true, true}, Grant{Search: true}
+	for _, c := range []struct {
+		path, body   string
+		grant        Grant
+		search, read bool
+		refused      bool
+	}{
+		{"messages", `{"messages":[],"tools":[{"type":"ts_web_search_20261224","name":"web_search","max_uses":2}]}`, member, true, false, false},
+		{"messages", `{"messages":[],"tools":[{"type":"ts_web_search"},{"type":"ts_web_fetch"}]}`, admin, true, true, false},
+		{"messages", `{"messages":[],"tools":[{"type":"ts_web_fetch"}]}`, member, false, false, true},
+		{"responses", `{"input":"q","tools":[{"type":"ts_web_search"}]}`, admin, true, false, false},
+		{"responses", `{"input":"q","tools":[{"type":"ts_web_search"},{"type":"ts_web_fetch_20261224"}]}`, admin, true, true, false},
+		{"responses", `{"input":"q","tools":[{"type":"ts_web_fetch"}]}`, member, false, false, true},
+		{"chat/completions", `{"messages":[],"tools":[{"type":"ts_web_search"}]}`, admin, true, false, false},
+		{"chat/completions", `{"messages":[],"tools":[{"type":"ts_web_fetch"}]}`, admin, false, true, false},
+		{"chat/completions", `{"messages":[],"web_search_options":{}}`, admin, true, true, false},
+	} {
+		p, err := Prepare(c.path, []byte(c.body), c.grant)
+		if c.refused {
+			if r, ok := err.(*Refusal); !ok || r.Status != http.StatusForbidden {
+				t.Errorf("%s %s: want 403, got %v", c.path, c.body, err)
+			}
+			continue
+		}
+		if err != nil || p == nil || p.search != c.search || p.read != c.read {
+			t.Errorf("%s %s: %+v %v", c.path, c.body, p, err)
+			continue
+		}
+		if c.path == "messages" && c.search && p.maxSearch != 0 && p.maxSearch != 2 {
+			t.Errorf("max_uses: %d", p.maxSearch)
+		}
+	}
+}
