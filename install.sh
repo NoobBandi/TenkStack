@@ -1127,7 +1127,11 @@ EnvironmentFile=$dir/env
 # A container left behind by an unclean stop would make the next run fail
 # on the name; removing it first is what makes Restart= actually restart.
 ExecStartPre=-$docker rm -f tenkstack-searxng
-ExecStart=$docker run --rm --name tenkstack-searxng -p 127.0.0.1:$SEARXNG_PORT:8080 -v $dir/config:/etc/searxng -e SEARXNG_SECRET -e SEARXNG_BASE_URL=http://127.0.0.1:$SEARXNG_PORT/ docker.io/searxng/searxng:latest
+# The host's network rather than a published port: Docker's bridge has no
+# IPv6, and search engines judge IPv4 and IPv6 apart -- a home IPv4 that
+# Google rate-limits often still gets answers over IPv6. It listens on
+# loopback all the same.
+ExecStart=$docker run --rm --name tenkstack-searxng --network host -e GRANIAN_HOST=127.0.0.1 -e GRANIAN_PORT=$SEARXNG_PORT -v $dir/config:/etc/searxng -e SEARXNG_SECRET -e SEARXNG_BASE_URL=http://127.0.0.1:$SEARXNG_PORT/ docker.io/searxng/searxng:latest
 ExecStop=$docker stop tenkstack-searxng
 Restart=on-failure
 RestartSec=5
